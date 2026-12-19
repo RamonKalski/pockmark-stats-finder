@@ -1,6 +1,6 @@
 # Pockmark Stats Finder
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24398899.svg)](https://doi.org/10.5281/zenodo.24398899)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24393954.svg)](https://doi.org/10.5281/zenodo.24393954)
 
 A QGIS plugin that finds and measures seafloor pockmarks from rough polygons you draw
 around them.
@@ -93,7 +93,7 @@ If you use this tool in your work, please cite it:
 
 > Kalski, R. (2026). *Pockmark Stats Finder: a QGIS plugin for finding and measuring
 > seafloor pockmarks* (Version 2.0.0) [Computer software].
-> https://doi.org/10.5281/zenodo.24398899
+> https://doi.org/10.5281/zenodo.24393954
 
 The **Cite this repository** button on this page gives other formats, such as BibTeX.
 
