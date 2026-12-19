@@ -1,6 +1,6 @@
 # Changes
 
-## 2.0.0 (2026-12-11)
+## 2.0.0 (2026-12-19)
 
 The plugin now finds each pockmark's outline itself, so different people get the
 same outline for the same pit.
