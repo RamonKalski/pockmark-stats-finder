@@ -2,14 +2,21 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24398899.svg)](https://doi.org/10.5281/zenodo.24398899)
 
-A QGIS plugin that measures seafloor pockmarks from outlines you draw by hand.
+A QGIS plugin that finds and measures seafloor pockmarks from rough polygons you draw
+around them.
 
-You outline the pockmarks; the plugin does the measuring. Pick your bathymetry grid
-and your outline layer, click **Run**, and you get three new layers: your outlines
-with about 45 measurements each in the attribute table, the center of each outline,
-and the deepest point near each center. Your outline layer is left untouched.
+Different people outline the same pockmark differently. This plugin takes that guesswork
+out: you only draw a rough polygon around each pockmark, and the plugin finds the
+outline itself, the same way every time. It takes away the tilt of the seafloor, finds
+the deepest spot, and fills the pit with water until the water would spill out. The
+outline follows that water line, smoothly, between the grid cells.
 
-![Example: outlines, centers and bottoms on made-up seafloor, with some of the results](docs/example.png)
+Pick your bathymetry grid and your rough polygon layer, click **Run**, and you get four
+new layers: the outlines found, with about 50 numbers each in the attribute table, the
+center of each pockmark, its deepest point, and the spot where the water would spill
+out. Your rough polygon layer is left untouched.
+
+![Example: rough polygons and the outlines found on made-up seafloor, with some of the results](docs/example.png)
 
 ## What it measures
 
@@ -20,8 +27,10 @@ and the deepest point near each center. Your outline layer is left untouched.
   bowl-shaped or cone-shaped
 - **Setting:** seafloor slope and its downhill direction, wall slopes, nearest
   neighbor, and which pockmarks sit inside others
-- **Flags:** a note on any outline worth checking (too few grid cells, missing data,
-  an outline that crosses itself, and more)
+- **Spill:** where and at what depth the pit would spill over, and why the filling
+  stopped
+- **Flags:** a note on any pockmark worth checking (an outline that goes past the rough
+  polygon, two rough polygons on one pit, too few grid cells, missing data, and more)
 
 Every column is explained in the [plugin guide](pockmark_stats_finder/README.md).
 
@@ -36,10 +45,10 @@ Works with QGIS 3.22 and newer. Nothing else to install.
 
 ## Try it
 
-The `examples` folder has a small made-up seafloor and eight outlines, so you can see
-what the plugin does before using your own data:
+The `examples` folder has a small made-up seafloor and eight rough polygons, so you can
+see what the plugin does before using your own data:
 
-1. Drag `examples/example_grid.tif` and `examples/example_outlines.gpkg` into QGIS.
+1. Drag `examples/example_grid.tif` and `examples/example_rough_polygons.gpkg` into QGIS.
 2. Click the plugin's toolbar button, pick the two layers, and click **Run**.
 
 You should get the results shown in the picture above.
@@ -48,30 +57,42 @@ You should get the results shown in the picture above.
 
 1. Load your bathymetry grid (`.asc` or `.tif`) in a projected coordinate system in
    meters, such as UTM. Use the depth grid itself, not a hillshade made from it.
-2. Draw one polygon per pockmark in a polygon layer, and save your edits.
+2. Make a polygon layer and draw one rough polygon around each pockmark. It only needs
+   to hold the pit's deepest spot; a loose circle is fine. Save your edits.
 3. Run the plugin as above.
 
 ## How it works
 
-1. The local seafloor slope is removed using a ring of seafloor just outside each
-   outline, so a pit on a slope is measured like a pit on flat ground.
-2. The bottom is the deepest point within half the pit's radius of its center.
-3. The rim level is the middle depth along your outline.
-4. Depth and volume are measured from the rim level down.
+1. **Take away the tilt.** A tilted flat surface is fitted to a strip of seafloor
+   around the pit, so a pit on a slope is handled like a pit on flat ground.
+2. **Find the deepest spot** inside the rough polygon.
+3. **Fill until it spills.** Water rises from the deepest spot. It stops when it would
+   run down into another pit outside the rough polygon, or when it reaches the edge of
+   the area searched. The tilt is then fitted again to the seafloor just outside the
+   water, and the filling repeated, until the outline stops changing.
+4. **Draw a smooth outline.** The outline is drawn along the water level, placed
+   between grid cells by their depths, so it is not blocky. It sits a little below
+   the spill level (twice the grid's typical cell-to-cell bump), so that noise on a
+   flat seafloor does not let the water leak away.
+5. **Measure.** The outline found is measured as before: the bottom is the deepest
+   point within half the pit's radius of its center, the rim level is the middle depth
+   along the outline, and depth and volume are measured from the rim level down.
 
 ## Checking the code
 
-You can check the measurements without QGIS. This runs them on made-up pits whose
-true size, depth, volume and direction are known:
+You can check the code without QGIS. These run it on made-up pits whose true size,
+depth, volume and direction are known, and check that the outline found is the same
+however the rough polygon is drawn:
 
     python tests/test_pmcore.py
+    python tests/test_outline.py
 
 ## How to cite
 
 If you use this tool in your work, please cite it:
 
-> Kalski, R. (2026). *Pockmark Stats Finder: a QGIS plugin for measuring pockmarks
-> from hand-drawn outlines* (Version 1.0.0) [Computer software].
+> Kalski, R. (2026). *Pockmark Stats Finder: a QGIS plugin for finding and measuring
+> seafloor pockmarks* (Version 2.0.0) [Computer software].
 > https://doi.org/10.5281/zenodo.24398899
 
 The **Cite this repository** button on this page gives other formats, such as BibTeX.
@@ -84,7 +105,7 @@ from Claude, an AI tool made by Anthropic.
 
 ## License
 
-The measuring code (`pmcore.py`) and its tests are under the MIT License, so anyone
+The outline and measuring code (`outline.py`, `pmcore.py`) and their tests are under the MIT License, so anyone
 can reuse them with credit. The QGIS plugin files are under GPL-2.0-or-later, the same
 license as QGIS. See [LICENSE](LICENSE) for details.
 

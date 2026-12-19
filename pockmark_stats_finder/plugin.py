@@ -30,7 +30,7 @@ class PockmarkStatsPlugin:
         self.initProcessing()
         icon = QIcon(os.path.join(os.path.dirname(__file__), "icon.png"))
         self.action = QAction(icon, "Pockmark Stats Finder", self.iface.mainWindow())
-        self.action.setToolTip("Measure pockmarks from your outlines")
+        self.action.setToolTip("Find and measure pockmarks from rough polygons")
         self.action.triggered.connect(self.run)
         self.iface.addToolBarIcon(self.action)
         self.iface.addPluginToMenu(MENU, self.action)

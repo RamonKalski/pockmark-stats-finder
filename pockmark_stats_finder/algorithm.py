@@ -5,13 +5,14 @@
 The Pockmark Stats Finder tool, as a QGIS Processing algorithm.
 
 QGIS builds the tool's box from the inputs listed in initAlgorithm():
-a grid dropdown, an outline-layer dropdown and a Run button. When Run is
-clicked, processAlgorithm() does the work in five steps:
-  1. open the grid and read the outlines
-  2. measure every outline (the math is in pmcore.py)
-  3. make the three output layers
-  4. fill them with the outlines and points
-  5. report flags and style the new layers
+a grid dropdown, a rough-polygon-layer dropdown and a Run button. When Run
+is clicked, processAlgorithm() does the work in six steps:
+  1. open the grid and read the rough polygons
+  2. find each pockmark's outline (the math is in outline.py)
+  3. measure every outline (the math is in pmcore.py)
+  4. make the four output layers
+  5. fill them with the outlines and points
+  6. report flags and style the new layers
 """
 import numpy as np
 from qgis.PyQt.QtCore import QCoreApplication, QVariant
@@ -23,7 +24,7 @@ from qgis.core import (
     QgsProcessingParameterFeatureSource, QgsProcessingParameterNumber,
     QgsProcessingParameterRasterLayer, QgsWkbTypes, QgsUnitTypes,
 )
-from . import pmcore
+from . import outline, pmcore
 
 try:
     from qgis.core import Qgis
@@ -75,7 +76,7 @@ def _field_types():
 # ----------------------------------------------------------------------
 # Layer styles
 # Colors suit color-blind viewers: orange outlines, black center crosses,
-# blue bottom dots.
+# blue bottom dots, red-orange spill triangles.
 # ----------------------------------------------------------------------
 
 _KEEP = []          # QGIS needs the style settings kept until it uses them
@@ -95,6 +96,9 @@ class _Style(QgsProcessingLayerPostProcessorInterface):
                     {"color": "0,0,0,0", "outline_color": "230,159,0", "outline_width": "0.6"})
             elif self.kind == "center":
                 sym = QgsMarkerSymbol.createSimple({"name": "cross2", "color": "0,0,0", "size": "2.5"})
+            elif self.kind == "spill":
+                sym = QgsMarkerSymbol.createSimple(
+                    {"name": "triangle", "color": "213,94,0", "outline_color": "255,255,255", "size": "2.2"})
             else:
                 sym = QgsMarkerSymbol.createSimple(
                     {"name": "circle", "color": "0,114,178", "outline_color": "255,255,255", "size": "1.8"})
@@ -110,9 +114,9 @@ class _Style(QgsProcessingLayerPostProcessorInterface):
 
 
 class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
-    GRID, OUTLINES, VALUES = "GRID", "OUTLINES", "VALUES"
-    CENTER_ZONE, RING_WIDTH = "CENTER_ZONE", "RING_WIDTH"
-    OUT_STATS, OUT_CENTERS, OUT_BOTTOMS = "OUT_STATS", "OUT_CENTERS", "OUT_BOTTOMS"
+    GRID, ROUGH, VALUES = "GRID", "ROUGH", "VALUES"
+    NEIGHBOR_DEPTH, EDGE_BUMPS = "NEIGHBOR_DEPTH", "EDGE_BUMPS"
+    OUT_STATS, OUT_CENTERS, OUT_BOTTOMS, OUT_SPILLS = "OUT_STATS", "OUT_CENTERS", "OUT_BOTTOMS", "OUT_SPILLS"
     VALUE_CHOICES = ["Automatic", "Elevation (negative down)", "Depth (positive down)"]
 
     # --- names and help text shown in QGIS ---
@@ -131,16 +135,20 @@ class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
 
     def shortHelpString(self):
         return self.tr(
-            "Measures every pockmark from your outlines.\n\n"
-            "For each outline it finds the center and the deepest point near the center, "
-            "and measures size, depth and volume below the rim, shape, direction, slopes, "
-            "the nearest other pockmark, and whether it sits inside another one.\n\n"
+            "Finds and measures every pockmark from a rough polygon drawn around it.\n\n"
+            "Draw a rough polygon around each pockmark; it only needs to hold the pit's "
+            "deepest spot. For each one the tool takes away the tilt of the seafloor, finds "
+            "the deepest spot, and fills the pit with water until it would spill out. The "
+            "outline is drawn along that water level, between the grid cells, so it is smooth "
+            "instead of blocky. The same pit gives the same outline however it was circled.\n\n"
+            "It then measures size, depth and volume, shape, direction, slopes, the nearest "
+            "other pockmark, and whether it sits inside another one.\n\n"
             "Bathymetry grid: the depth grid itself (not a hillshade), in meters, in a map "
             "projection such as UTM.\n"
-            "Pockmark outlines: one polygon per pockmark.\n\n"
-            "You get three new layers: your outlines with all the numbers in the attribute "
-            "table, the centers, and the bottoms. The 'flags' column notes anything to check. "
-            "README.md in the plugin folder explains every column.")
+            "Rough polygons: one rough polygon per pockmark.\n\n"
+            "You get four new layers: the outlines found, with all the numbers in the "
+            "attribute table, the centers, the bottoms, and the spill points. The 'flags' "
+            "column notes anything to check. README.md in the plugin folder explains every column.")
 
     # --- the inputs and outputs that make up the tool's box ---
 
@@ -148,55 +156,75 @@ class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
         # inputs
         self.addParameter(QgsProcessingParameterRasterLayer(self.GRID, self.tr("Bathymetry grid")))
         self.addParameter(QgsProcessingParameterFeatureSource(
-            self.OUTLINES, self.tr("Pockmark outlines"), [POLYGON_LAYER]))
+            self.ROUGH, self.tr("Rough polygons around pockmarks"), [POLYGON_LAYER]))
         self.addParameter(QgsProcessingParameterEnum(
             self.VALUES, self.tr("Grid values are"), self.VALUE_CHOICES, defaultValue=0))
 
         # settings, hidden under "Advanced Parameters"
-        for key, label, value in (
-                (self.CENTER_ZONE, "Bottom search zone (share of pit radius from the center)",
-                 pmcore.SETTINGS["center_zone"]),
-                (self.RING_WIDTH, "Seafloor strip width (share of pit radius)",
-                 pmcore.SETTINGS["ring_width"])):
-            p = QgsProcessingParameterNumber(key, self.tr(label), DECIMAL, value, minValue=0.05, maxValue=5)
+        for key, label, value, low, high in (
+                (self.NEIGHBOR_DEPTH, "Neighbor pit depth (m): water running down this much or more "
+                 "into another pit has spilled", outline.SETTINGS["neighbor_depth_m"], 0.005, 5),
+                (self.EDGE_BUMPS, "Outline below the spill level (times the grid's noise)",
+                 outline.SETTINGS["edge_bumps"], 0, 10)):
+            p = QgsProcessingParameterNumber(key, self.tr(label), DECIMAL, value, minValue=low, maxValue=high)
             p.setFlags(p.flags() | ADVANCED)
             self.addParameter(p)
 
         # outputs (new layers)
-        self.addParameter(QgsProcessingParameterFeatureSink(self.OUT_STATS, self.tr("Pockmark stats"), POLYGON_LAYER))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUT_STATS, self.tr("Pockmark outlines"), POLYGON_LAYER))
         self.addParameter(QgsProcessingParameterFeatureSink(self.OUT_CENTERS, self.tr("Pockmark centers"), POINT_LAYER))
         self.addParameter(QgsProcessingParameterFeatureSink(self.OUT_BOTTOMS, self.tr("Pockmark bottoms"), POINT_LAYER))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUT_SPILLS, self.tr("Pockmark spill points"), POINT_LAYER))
 
     # --- what happens when Run is clicked ---
 
     def processAlgorithm(self, parameters, context, feedback):
-        # 1. open the grid and read the outlines
+        # 1. open the grid and read the rough polygons
         raster = self.parameterAsRasterLayer(parameters, self.GRID, context)
-        source = self.parameterAsSource(parameters, self.OUTLINES, context)
+        source = self.parameterAsSource(parameters, self.ROUGH, context)
         if raster is None:
             raise QgsProcessingException(self.invalidRasterError(parameters, self.GRID))
         if source is None:
-            raise QgsProcessingException(self.invalidSourceError(parameters, self.OUTLINES))
+            raise QgsProcessingException(self.invalidSourceError(parameters, self.ROUGH))
         crs = raster.crs()
         if crs.isGeographic() or crs.mapUnits() != METERS:
             raise QgsProcessingException("The grid must be in meters, in a map projection such as "
                                          "WGS 84 / UTM zone 18N. Reproject it and try again.")
         values = self.parameterAsEnum(parameters, self.VALUES, context)
         grid = self._open_grid(raster, values, feedback)
-        feats, geoms, outlines = self._read_outlines(source, crs, context, feedback)
+        feats, roughs = self._read_rough(source, crs, context, feedback)
 
-        # 2. measure every outline
-        settings = {"center_zone": self.parameterAsDouble(parameters, self.CENTER_ZONE, context),
-                    "ring_width": self.parameterAsDouble(parameters, self.RING_WIDTH, context)}
-        feedback.pushInfo(f"Measuring {len(outlines)} outlines ...")
-        rows, _ = pmcore.measure_all(grid, outlines, settings,
-                                     progress=lambda fraction: feedback.setProgress(100 * fraction),
+        # 2. find each pockmark's outline
+        settings = {"neighbor_depth_m": self.parameterAsDouble(parameters, self.NEIGHBOR_DEPTH, context),
+                    "edge_bumps": self.parameterAsDouble(parameters, self.EDGE_BUMPS, context)}
+        feedback.pushInfo(f"Finding {len(roughs)} outlines ...")
+        found, noise = outline.find_all(grid, roughs, settings,
+                                        progress=lambda fraction: feedback.setProgress(60 * fraction),
+                                        cancelled=feedback.isCanceled)
+        feedback.pushInfo(f"Grid noise (typical cell-to-cell bump): {100 * noise:.1f} cm. Each outline is "
+                          f"drawn {100 * settings['edge_bumps'] * noise:.1f} cm below its spill level.")
+        if not any(res.get("ring") is not None for res in found):
+            raise QgsProcessingException("No outline was found. Check that the rough polygons are on the "
+                                         "grid and that each one holds a pit.")
+
+        # 3. measure every outline
+        ids = [f.id() for f in feats[:len(found)]]
+        rings = [[[res["ring"]]] if res.get("ring") is not None else [] for res in found]
+        feedback.pushInfo("Measuring the outlines ...")
+        rows, _ = pmcore.measure_all(grid, list(zip(ids, rings)),
+                                     progress=lambda fraction: feedback.setProgress(60 + 40 * fraction),
                                      cancelled=feedback.isCanceled)
-        if not any(r.get("n_cells") for r in rows):
-            raise QgsProcessingException("None of the outlines are on the grid. Check that the two "
-                                         "layers cover the same area.")
+        for row, res in zip(rows, found):
+            for name, _ in outline.COLUMNS:
+                if name in res:
+                    row[name] = res[name]
+            if "same_pit_as_index" in res:
+                row["same_pit_as"] = ids[res["same_pit_as_index"]]
+            notes = [f for f in res.get("flags", []) if f]
+            more = [f for f in (row.get("flags") or "").split(";") if f and not (f == "no_shape" and notes)]
+            row["flags"] = ";".join(notes + more)
 
-        # 3. make the three output layers
+        # 4. make the four output layers
         T = _field_types()
         stats_fields, keep = self._stats_fields(source, T)
         center_fields = QgsFields()
@@ -206,25 +234,34 @@ class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
         bottom_fields.append(QgsField("pockmark_id", T["int"]))
         bottom_fields.append(QgsField("bottom_depth_m", T["float"]))
         bottom_fields.append(QgsField("depth_below_rim_m", T["float"]))
+        spill_fields = QgsFields()
+        spill_fields.append(QgsField("pockmark_id", T["int"]))
+        spill_fields.append(QgsField("spill_depth_m", T["float"]))
+        spill_fields.append(QgsField("stop", T["text"]))
         stats, stats_id = self.parameterAsSink(parameters, self.OUT_STATS, context,
                                                stats_fields, MULTIPOLYGON, crs)
         centers, centers_id = self.parameterAsSink(parameters, self.OUT_CENTERS, context,
                                                    center_fields, POINT, crs)
         bottoms, bottoms_id = self.parameterAsSink(parameters, self.OUT_BOTTOMS, context,
                                                    bottom_fields, POINT, crs)
-        for sink, key in ((stats, self.OUT_STATS), (centers, self.OUT_CENTERS), (bottoms, self.OUT_BOTTOMS)):
+        spills, spills_id = self.parameterAsSink(parameters, self.OUT_SPILLS, context,
+                                                 spill_fields, POINT, crs)
+        for sink, key in ((stats, self.OUT_STATS), (centers, self.OUT_CENTERS),
+                          (bottoms, self.OUT_BOTTOMS), (spills, self.OUT_SPILLS)):
             if sink is None:
                 raise QgsProcessingException(self.invalidSinkError(parameters, key))
 
-        # 4. fill them with the outlines and points
-        for f, g, row in zip(feats, geoms, rows):
-            # outline with all its numbers, then the layer's own fields
+        # 5. fill them with the outlines and points
+        for f, res, row in zip(feats, found, rows):
+            pid = int(row["pockmark_id"])
+            # the outline found, with all its numbers, then the rough layer's own fields
             out = QgsFeature(stats_fields)
-            shape = QgsGeometry(g)
-            if not shape.isNull():
+            if res.get("ring") is not None:
+                ring = [QgsPointXY(float(x), float(y)) for x, y in pmcore.close_ring(res["ring"])]
+                shape = QgsGeometry.fromPolygonXY([ring])
                 shape.convertToMultiType()
                 out.setGeometry(shape)
-            numbers = [_plain(row.get(name), typ) for name, typ in pmcore.COLUMNS]
+            numbers = [_plain(row.get(name), typ) for name, typ in pmcore.COLUMNS + outline.COLUMNS]
             own = [f.attributes()[i] for i in keep]
             out.setAttributes(numbers + own)
             stats.addFeature(out, FAST)
@@ -233,32 +270,41 @@ class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
             if row.get("center_x") is not None:
                 c = QgsFeature(center_fields)
                 c.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(row["center_x"], row["center_y"])))
-                c.setAttributes([int(row["pockmark_id"]), _depth_at(grid, row["center_x"], row["center_y"])])
+                c.setAttributes([pid, _depth_at(grid, row["center_x"], row["center_y"])])
                 centers.addFeature(c, FAST)
 
             # bottom point
             if row.get("bottom_x") is not None:
                 b = QgsFeature(bottom_fields)
                 b.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(row["bottom_x"], row["bottom_y"])))
-                b.setAttributes([int(row["pockmark_id"]), _plain(row.get("bottom_depth_m"), "float"),
+                b.setAttributes([pid, _plain(row.get("bottom_depth_m"), "float"),
                                  _plain(row.get("depth_below_rim_m"), "float")])
                 bottoms.addFeature(b, FAST)
 
-        # 5. report flags and style the new layers
+            # spill point: where the water would get out
+            if res.get("spill_x") is not None and res.get("ring") is not None:
+                s = QgsFeature(spill_fields)
+                s.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(res["spill_x"], res["spill_y"])))
+                s.setAttributes([pid, _plain(res.get("spill_depth_m"), "float"), _plain(res.get("stop"), "text")])
+                spills.addFeature(s, FAST)
+
+        # 6. report flags and style the new layers
         counts = {}
         for row in rows:
             for flag in filter(None, (row.get("flags") or "").split(";")):
                 counts[flag] = counts.get(flag, 0) + 1
+        n_found = sum(1 for res in found if res.get("ring") is not None)
         n_flagged = sum(1 for row in rows if row.get("flags"))
-        feedback.pushInfo(f"Done: {len(rows)} pockmarks, {n_flagged} with flags to check.")
+        feedback.pushInfo(f"Done: {n_found} of {len(rows)} outlines found, {n_flagged} with flags to check.")
         if counts:
             feedback.pushInfo("Flags: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
-        for dest, kind in ((stats_id, "outline"), (centers_id, "center"), (bottoms_id, "bottom")):
+        for dest, kind in ((stats_id, "outline"), (centers_id, "center"), (bottoms_id, "bottom"), (spills_id, "spill")):
             if context.willLoadLayerOnCompletion(dest):
                 style = _Style(kind)
                 _KEEP.append(style)
                 context.layerToLoadOnCompletionDetails(dest).setPostProcessor(style)
-        return {self.OUT_STATS: stats_id, self.OUT_CENTERS: centers_id, self.OUT_BOTTOMS: bottoms_id}
+        return {self.OUT_STATS: stats_id, self.OUT_CENTERS: centers_id,
+                self.OUT_BOTTOMS: bottoms_id, self.OUT_SPILLS: spills_id}
 
     # --- step 1 helpers ---
 
@@ -322,49 +368,49 @@ class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
         feedback.pushInfo(f"Grid: {nx} x {ny} cells of {cell:g} m")
         return grid
 
-    def _read_outlines(self, source, crs, context, feedback):
-        """The outlines as lists of x, y points, moved into the grid's map projection if needed."""
+    def _read_rough(self, source, crs, context, feedback):
+        """The rough polygons, each as one ring of x, y points (its largest part),
+        moved into the grid's map projection if needed."""
         xform = None
         if source.sourceCrs() != crs:
             xform = QgsCoordinateTransform(source.sourceCrs(), crs, context.transformContext())
-            feedback.pushInfo("The outlines are in a different map projection; they are converted to the grid's.")
+            feedback.pushInfo("The rough polygons are in a different map projection; they are converted to the grid's.")
 
-        feats, geoms, outlines = [], [], []
+        feats, roughs = [], []
         warned = False
         for f in source.getFeatures():
             if f.id() < 0 and not warned:            # QGIS gives unsaved features negative ids
-                feedback.pushWarning("Some outlines are not saved yet (their ids are negative). "
+                feedback.pushWarning("Some rough polygons are not saved yet (their ids are negative). "
                                      "Save Layer Edits so pockmark_id stays the same between runs.")
                 warned = True
             g = QgsGeometry(f.geometry())
-            polys = []
+            ring = None
             if not g.isNull() and not g.isEmpty():
                 if xform is not None:
                     g.transform(xform)
                 if QgsWkbTypes.isCurvedType(g.wkbType()):
                     g = QgsGeometry(g.constGet().segmentize())     # curves to straight edges
                 parts = g.asMultiPolygon() if g.isMultipart() else [g.asPolygon()]
-                for part in parts:
-                    if part:
-                        polys.append([np.array([[pt.x(), pt.y()] for pt in ring], float) for ring in part])
+                outer = [np.array([[pt.x(), pt.y()] for pt in part[0]], float) for part in parts if part and len(part[0]) >= 3]
+                if outer:
+                    ring = max(outer, key=lambda r: abs(pmcore.signed_area(pmcore.close_ring(r))))
             feats.append(f)
-            geoms.append(g)
-            outlines.append((f.id(), polys))
-        if not outlines:
-            raise QgsProcessingException("The outline layer is empty.")
-        return feats, geoms, outlines
+            roughs.append(ring)
+        if not roughs:
+            raise QgsProcessingException("The rough polygon layer is empty.")
+        return feats, roughs
 
-    # --- step 3 helper ---
+    # --- step 4 helper ---
 
     @staticmethod
     def _stats_fields(source, T):
         """The columns of the results table: all the measurements, then the
-        outline layer's own columns (a name already taken gets 'in_' in front).
-        Also gives which of the outline layer's columns to copy."""
+        rough polygon layer's own columns (a name already taken gets 'in_' in
+        front). Also gives which of the rough layer's columns to copy."""
         fields = QgsFields()
-        for name, typ in pmcore.COLUMNS:
+        for name, typ in pmcore.COLUMNS + outline.COLUMNS:
             fields.append(QgsField(name, T[typ]))
-        used = {name for name, _ in pmcore.COLUMNS}
+        used = {name for name, _ in pmcore.COLUMNS + outline.COLUMNS}
         keep = []
         for i, fld in enumerate(source.fields()):
             if fld.name().lower() == "fid":
