@@ -22,7 +22,7 @@ was drawn.
 Main function:
     results, noise = find_all(grid, roughs)
 
-Ramon Kalski, 2026. MIT License (see LICENSE).
+Ramon Kalski, 2026. MIT License (see LICENSE-MIT).
 """
 
 import heapq

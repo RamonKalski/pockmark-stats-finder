@@ -15,7 +15,7 @@ For each outline it finds:
 Main function:
     rows, rings = measure_all(grid, outlines)
 
-Ramon Kalski, 2026. MIT License (see LICENSE).
+Ramon Kalski, 2026. MIT License (see LICENSE-MIT).
 """
 
 import math
