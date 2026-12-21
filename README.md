@@ -97,11 +97,10 @@ If you use this tool in your work, please cite it:
 
 The **Cite this repository** button on this page gives other formats, such as BibTeX.
 
-## How this code was made
+## Author
 
 Ramon Kalski designed the tool, chose the methods, tested it on multibeam survey data
-from the U.S. Mid-Atlantic margin, and maintains it. The code was written with help
-from Claude, an AI tool made by Anthropic.
+from the U.S. Mid-Atlantic margin, and maintains it.
 
 ## License
 
