@@ -13,6 +13,16 @@ is clicked, processAlgorithm() does the work in six steps:
   5. fill them with the outlines and points
   6. report flags and style the new layers
 
+Output layers:
+    Pockmark outlines       one polygon per pockmark, with every column listed
+                            in pmcore.py and outline.py, then the rough polygon
+                            layer's own columns
+    Pockmark centers        points: pockmark_id, center_depth_m (water depth at
+                            the center, positive down [m])
+    Pockmark bottoms        points: pockmark_id, bottom_depth_m [m],
+                            depth_below_rim_m [m]
+    Pockmark spill points   points: pockmark_id, spill_depth_m [m], stop
+
 Ramon Kalski, 2026. GPL-2.0-or-later (see LICENSE).
 """
 

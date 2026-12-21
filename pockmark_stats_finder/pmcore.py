@@ -15,6 +15,52 @@ For each outline it finds:
 Main function:
     rows, rings = measure_all(grid, outlines)
 
+Output columns (units in brackets). Depths are water depths, positive down.
+Directions are degrees clockwise from north. Positions are in the grid's map
+projection. A column is empty (None) when it cannot be worked out.
+    pockmark_id                  id of the outline (the rough polygon's number)
+    flags                        things worth checking, separated by ";" (blank if none)
+    center_x, center_y           center of the outline's area [m]
+    bottom_x, bottom_y           deepest point near the center [m]
+    bottom_offset_m              distance from the center to the bottom [m]
+    bottom_offset_azimuth_deg    direction from the center to the bottom [deg]
+    bottom_is_deepest            1 if the bottom is also the deepest point inside, else 0
+    area_m2                      area inside the outline [m2]
+    perimeter_m                  length of the outline [m]
+    equiv_diameter_m             diameter of a circle with the same area [m]
+    rim_depth_m                  middle water depth along the outline [m]
+    rim_depth_min_m              shallowest water depth along the outline [m]
+    rim_depth_max_m              deepest water depth along the outline [m]
+    bottom_depth_m               water depth at the bottom [m]
+    deepest_depth_m              water depth at the deepest point inside [m]
+    depth_below_rim_m            how far the bottom is below the rim level [m]
+    max_depth_below_rim_m        how far the deepest point is below the rim level [m]
+    mean_depth_below_rim_m       volume divided by area [m]
+    rim_spread_m                 range of the middle 80% of rim depths [m]
+    volume_m3                    volume below the rim level [m3]
+    depth_to_diameter            max_depth_below_rim_m / equiv_diameter_m [-]
+    volume_ratio                 volume / (area * max depth): 0.33 cone, 0.5 bowl [-]
+    ellipse_major_m              long axis of the best-matching ellipse [m]
+    ellipse_minor_m              short axis of the best-matching ellipse [m]
+    elongation                   long axis / short axis, 1 = round [-]
+    long_axis_azimuth_deg        direction of the long axis, 0 to 180 (empty if round) [deg]
+    box_length_m, box_width_m    sides of the smallest rectangle around the outline [m]
+    circularity                  4 pi area / perimeter^2, 1 = circle [-]
+    solidity                     area / area with the dents filled in [-]
+    convexity                    perimeter with the dents filled in / perimeter [-]
+    mean_slope_inside_deg        average slope inside the outline [deg]
+    steep_slope_inside_deg       slope that 95% of the inside is gentler than [deg]
+    seafloor_slope_deg           slope of the seafloor around the pit [deg]
+    seafloor_downslope_azimuth_deg  downhill direction around the pit [deg]
+    long_axis_vs_downslope_deg   angle between long axis and downhill, 0 to 90 [deg]
+    nearest_id                   pockmark_id of the nearest other center
+    nearest_distance_m           distance to the nearest other center [m]
+    inside_of                    pockmark_id of the smallest larger outline holding this one
+    n_inside                     number of outlines inside this one
+    n_cells                      grid cells inside the outline
+    nodata_fraction              share of those cells with no data [-]
+    deepest_x, deepest_y         deepest point inside the outline [m]
+
 Ramon Kalski, 2026. MIT License (see LICENSE-MIT).
 """
 

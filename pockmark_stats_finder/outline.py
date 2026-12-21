@@ -22,6 +22,24 @@ was drawn.
 Main function:
     results, noise = find_all(grid, roughs)
 
+Output columns added to the results table (units in brackets):
+    stop             why the filling stopped: "neighbor" (would run into another
+                     pit), "edge" (reached the edge of the searched area) or
+                     "closed" (walled in by cells with no data)
+    spill_x, spill_y where the water would spill out, in the grid's map projection [m]
+    spill_depth_m    water depth at the spill point, positive down [m]
+    fill_depth_m     water depth at the deepest spot when the pit is full to the
+                     outline, with the seafloor tilt taken away [m]
+    same_pit_as      pockmark_id of an earlier rough polygon that found the same pit
+
+Other values in each result (not written to the table):
+    ring             x, y points of the outline [m]
+    deepest_x, deepest_y   deepest spot inside the rough polygon [m]
+    spill_level      spill level above the tilted seafloor [m]
+    outline_level    level the outline is drawn at, a little below spill_level [m]
+    roughness_m      grid cell-to-cell noise used [m]
+    flags            list of things worth checking
+
 Ramon Kalski, 2026. MIT License (see LICENSE-MIT).
 """
 
