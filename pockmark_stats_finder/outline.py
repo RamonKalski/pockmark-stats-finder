@@ -1,9 +1,9 @@
-# SPDX-FileCopyrightText: 2026 Ramon Kalski
-# SPDX-License-Identifier: MIT
-# Written with help from Claude (Anthropic); see README.md, "How this code was made".
 """
-Finds a pockmark's outline from a rough polygon drawn around it. It needs
-only NumPy, so it runs inside QGIS with nothing extra to install.
+outline.py
+
+Finds a pockmark's outline from a rough polygon drawn around it. Part of
+Pockmark Stats Finder. Needs only NumPy, so it runs inside QGIS with nothing
+extra to install.
 
 The rough polygon only says where the pockmark is. The outline comes from
 the seafloor itself, in four steps:
@@ -18,9 +18,16 @@ the seafloor itself, in four steps:
 Steps 1 to 3 are repeated with the strip moved to just outside the outline
 found, so the result depends on the seafloor, not on how the rough polygon
 was drawn.
+
+Main function:
+    results, noise = find_all(grid, roughs)
+
+Ramon Kalski, 2026. MIT License (see LICENSE).
 """
+
 import heapq
 import math
+
 import numpy as np
 
 try:
@@ -48,14 +55,15 @@ SETTINGS = {
 }
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Small helpers
-# ----------------------------------------------------------------------
-
+# ---------------------------------------------------------------------------
 
 def smooth(z, sigma):
-    """Light Gaussian smoothing that leaves empty cells empty and does not
-    let them pull their neighbors."""
+    """Smooths the grid lightly (Gaussian).
+
+    Empty cells stay empty and do not pull their neighbors.
+    """
     if sigma <= 0:
         return z.copy()
     half = int(math.ceil(3 * sigma))
@@ -72,7 +80,7 @@ def smooth(z, sigma):
 
 
 def fill_holes(mask):
-    """Fill gaps enclosed by the mask (cells it surrounds on all sides)."""
+    """Fills gaps enclosed by the mask (cells it surrounds on all sides)."""
     outside = np.zeros_like(mask)
     outside[0, :], outside[-1, :], outside[:, 0], outside[:, -1] = ~mask[0, :], ~mask[-1, :], ~mask[:, 0], ~mask[:, -1]
     while True:                                     # grow the outside through cells not in the mask
@@ -87,15 +95,15 @@ def fill_holes(mask):
         outside = grown
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Filling the pit
-# ----------------------------------------------------------------------
-
+# ---------------------------------------------------------------------------
 
 def fill_to_spill(f, seed, neighbor_depth, own):
-    """
-    Fill the pit with water from the seed cell, always flooding the lowest
-    cell next to the water first (like real water rising). The water level
+    """Fills the pit with water from the seed cell.
+
+    The lowest cell next to the water is always flooded first (like real
+    water rising). The water level
     is the highest cell flooded so far. The pit is full when the next cell
     is lower than the water level by more than neighbor_depth and runs
     down to a bottom outside the rough polygon (own), so the water would
@@ -104,7 +112,8 @@ def fill_to_spill(f, seed, neighbor_depth, own):
     is inside the rough polygon is part of the same pockmark: the water
     runs into it, fills it, and keeps rising.
     Cells that cannot be flooded (no data) are +inf.
-    Gives: the water level at which each cell was flooded (+inf if never),
+
+    Returns the water level at which each cell was flooded (+inf if never),
     the spill level, the spill cell (where the water gets out) and why it
     stopped ("edge", "neighbor", or "closed" when walled in by empty cells).
     """
@@ -133,10 +142,13 @@ def fill_to_spill(f, seed, neighbor_depth, own):
 
 
 def cell_noise(z, use):
-    """Typical cell-to-cell noise of the grid in the cells `use`: how much each
-    cell differs from the average of its four neighbors (real slopes and
-    bumps, which change smoothly, mostly cancel out). For random noise of
-    size s this difference has size 1.118 s, so it is divided by 1.118."""
+    """Measures the grid's typical cell-to-cell noise in the cells `use`.
+
+    This is how much each cell differs from the average of its four
+    neighbors (real slopes and bumps, which change smoothly, mostly cancel
+    out). For random noise of size s this difference has size 1.118 s, so it
+    is divided by 1.118.
+    """
     p = np.pad(z, 1, constant_values=np.nan)
     d = z - (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]) / 4
     d = d[use & np.isfinite(d)]
@@ -146,12 +158,12 @@ def cell_noise(z, use):
 
 
 def deepest_pit(f, own, neighbor_depth, tries=20):
-    """
-    The deepest spot inside the rough polygon that actually holds water.
+    """Finds the deepest spot inside the rough polygon that actually holds water.
+
     A rough polygon can take in the sloping wall of a deeper neighbor; water
     poured there just runs out to the neighbor. Such spots are skipped, with
     the cells that drain the same way, and the next deepest spot is tried.
-    Gives the spot and its fill (see fill_to_spill).
+    Returns the spot and its fill (see fill_to_spill).
     """
     left = own & np.isfinite(f)
     first = None
@@ -168,8 +180,11 @@ def deepest_pit(f, own, neighbor_depth, tries=20):
 
 
 def _bottom(f, r, c):
-    """Follow the seafloor downhill from cell (r, c), always to the lowest of
-    the four neighbors, until no neighbor is lower: the bottom it drains to."""
+    """Returns the bottom that cell (r, c) drains to.
+
+    Follows the seafloor downhill, always to the lowest of the four
+    neighbors, until no neighbor is lower.
+    """
     nr, nc = f.shape
     while True:
         best, nxt = f[r, c], None
@@ -182,7 +197,7 @@ def _bottom(f, r, c):
 
 
 def connected(mask, seed):
-    """The part of mask joined to the seed cell (side by side, not corner to corner)."""
+    """Returns the part of mask joined to the seed cell (side by side, not corner to corner)."""
     out = np.zeros_like(mask)
     if not mask[seed]:
         return out
@@ -198,18 +213,18 @@ def connected(mask, seed):
     return out
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # The smooth outline: where the de-tilted seafloor crosses the spill level
-# ----------------------------------------------------------------------
-
+# ---------------------------------------------------------------------------
 
 def contour_ring(f, wet, level, seed):
-    """
-    Outline of the wet cells, placed where the seafloor crosses the spill
-    level between cell centers (read off a straight line between two
+    """Draws the outline of the wet cells.
+
+    The outline is placed where the seafloor crosses the spill level between
+    cell centers (read off a straight line between two
     neighboring cells), so it is not stair-stepped along the cell edges.
     Where the water spills out, the outline closes across the gap with a
-    straight line. Gives row, column points of one closed ring.
+    straight line. Returns row, column points of one closed ring.
     """
     # inside cells just below the level, outside cells just above it, so the
     # line follows exactly the wet area
@@ -222,12 +237,14 @@ def contour_ring(f, wet, level, seed):
     nr, nc = g.shape
 
     def point(edge):
-        """Where the outline crosses the line between two neighboring cells,
-        one wet (w) and one dry (d). First guess: a straight line from the
+        """Finds where the outline crosses between two neighboring cells.
+
+        One cell is wet (w) and one dry (d). First guess: a straight line from the
         wet cell's height to the dry cell's height. Where the seafloor
         flattens out sharply at the rim, that guess lands too far out, so
         the wall is also followed straight on from the next wet cell further
-        in, and the nearer of the two crossings is used."""
+        in, and the nearer of the two crossings is used.
+        """
         kind, i, j = edge
         di, dj = (0, 1) if kind == "h" else (1, 0)
         (wi, wj), (ki, kj) = ((i, j), (i + di, j + dj)) if inside[i, j] else ((i + di, j + dj), (i, j))
@@ -285,8 +302,10 @@ def contour_ring(f, wet, level, seed):
 
 
 def round_corners(p, passes):
-    """Round off corners by cutting each one (Chaikin's method); each pass
-    doubles the number of points and keeps the outline closed."""
+    """Rounds off corners by cutting each one (Chaikin's method).
+
+    Each pass doubles the number of points and keeps the outline closed.
+    """
     q = p[:-1]
     for _ in range(passes):
         n = np.roll(q, -1, axis=0)
@@ -294,16 +313,17 @@ def round_corners(p, passes):
     return np.vstack([q, q[:1]])
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # One pockmark
-# ----------------------------------------------------------------------
-
+# ---------------------------------------------------------------------------
 
 def _fill(grid, z, r0, c0, rough, S):
-    """Tilt, deepest spot and fill inside one searched area (a block of the
-    grid starting at row r0, column c0), repeated with the seafloor strip
-    moved out to just outside the outline found. Gives a short note
-    instead if it cannot be done."""
+    """Finds the tilt, deepest spot and fill inside one searched area.
+
+    The area is a block of the grid starting at row r0, column c0. This is
+    repeated with the seafloor strip moved out to just outside the outline
+    found. Returns a short note instead if it cannot be done.
+    """
     yy, xx = np.mgrid[0:z.shape[0], 0:z.shape[1]]
     X, Y = grid.to_xy(yy + r0, xx + c0)
     valid = np.isfinite(z)
@@ -337,9 +357,11 @@ def _fill(grid, z, r0, c0, rough, S):
 
 
 def _strip(region, width):
-    """Cells more than 1 and at most `width` cells away from the region (the
-    seafloor strip just outside it). Only the box around the region is
-    searched, to save time."""
+    """Returns cells more than 1 and at most `width` cells away from the region.
+
+    This is the seafloor strip just outside it. Only the box around the
+    region is searched, to save time.
+    """
     out = np.zeros(region.shape, bool)
     rows, cols = np.nonzero(region)
     if not rows.size:
@@ -353,12 +375,12 @@ def _strip(region, width):
 
 
 def find_outline(grid, rough, settings=None):
-    """
-    Outline of the pockmark inside one rough polygon.
+    """Finds the outline of the pockmark inside one rough polygon.
+
     rough: closed ring of x, y points. The seafloor strip used for the tilt
     does not use the other rough polygons, so the outline does not depend on
     how they were drawn; the tilt fit itself leaves out bumps and other pits.
-    Gives a dict: ring (x, y points of the outline, or None), deepest_x,
+    Returns a dict: ring (x, y points of the outline, or None), deepest_x,
     deepest_y, spill_x, spill_y, spill_level (height above the tilted
     seafloor), fill_depth_m (spill level minus the deepest spot), stop
     (closed / edge / neighbor) and flags.
@@ -422,7 +444,7 @@ def find_outline(grid, rough, settings=None):
 
 
 def _touches(mask):
-    """Cells next to the mask (4 neighbors), not in it."""
+    """Returns cells next to the mask (4 neighbors), not in it."""
     t = np.zeros_like(mask)
     t[1:, :] |= mask[:-1, :]
     t[:-1, :] |= mask[1:, :]
@@ -431,14 +453,16 @@ def _touches(mask):
     return t & ~mask
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # All pockmarks
-# ----------------------------------------------------------------------
-
+# ---------------------------------------------------------------------------
 
 def grid_noise(grid, blocks=60, size=64, seed=0):
-    """The grid's typical cell-to-cell noise, from up to `blocks` square
-    pieces spread over the whole grid (the same every run)."""
+    """Measures the grid's typical cell-to-cell noise.
+
+    Uses up to `blocks` square pieces spread over the whole grid (the same
+    every run).
+    """
     rng = np.random.default_rng(seed)
     found = []
     for _ in range(blocks * 3):
@@ -454,11 +478,11 @@ def grid_noise(grid, blocks=60, size=64, seed=0):
 
 
 def find_all(grid, roughs, settings=None, progress=None, cancelled=None):
-    """
-    Outlines for every rough polygon.
+    """Finds the outlines for every rough polygon.
+
     roughs: a list of closed rings of x, y points (None for an empty one).
     progress(share_done) and cancelled() are optional.
-    Gives one result per rough polygon (see find_outline) and the grid noise used.
+    Returns one result per rough polygon (see find_outline) and the grid noise used.
     """
     S = dict(SETTINGS, **(settings or {}))
     if S.get("noise_m") is None:

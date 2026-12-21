@@ -1,20 +1,29 @@
-# SPDX-FileCopyrightText: 2026 Ramon Kalski
-# SPDX-License-Identifier: GPL-2.0-or-later
-# Written with help from Claude (Anthropic); see README.md, "How this code was made".
-"""Toolbar button and menu entry that open the Pockmark Stats Finder box."""
+"""
+plugin.py
+
+Adds the toolbar button and menu entry that open the Pockmark Stats Finder box.
+
+Ramon Kalski, 2026. GPL-2.0-or-later (see LICENSE).
+"""
+
 import os
+
 from qgis.PyQt.QtGui import QIcon
 from qgis.core import QgsApplication
+
 try:
     from qgis.PyQt.QtGui import QAction           # newer QGIS
 except ImportError:
     from qgis.PyQt.QtWidgets import QAction       # older QGIS
+
 from .provider import PockmarkProvider
 
 MENU = "&Pockmark Stats Finder"
 
 
 class PockmarkStatsPlugin:
+    """The plugin QGIS loads: adds the tool, its button and its menu entry."""
+
     def __init__(self, iface):
         self.iface = iface
         self.provider = None

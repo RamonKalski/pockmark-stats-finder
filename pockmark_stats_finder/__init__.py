@@ -1,7 +1,13 @@
-# SPDX-FileCopyrightText: 2026 Ramon Kalski
-# SPDX-License-Identifier: GPL-2.0-or-later
-# Written with help from Claude (Anthropic); see README.md, "How this code was made".
-# QGIS calls this to start the plugin
+"""
+__init__.py
+
+Starts Pockmark Stats Finder when QGIS loads it.
+
+Ramon Kalski, 2026. GPL-2.0-or-later (see LICENSE).
+"""
+
+
 def classFactory(iface):
+    """QGIS calls this to start the plugin."""
     from .plugin import PockmarkStatsPlugin
     return PockmarkStatsPlugin(iface)

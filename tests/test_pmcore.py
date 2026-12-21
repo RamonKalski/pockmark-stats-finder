@@ -1,16 +1,20 @@
-# SPDX-FileCopyrightText: 2026 Ramon Kalski
-# SPDX-License-Identifier: MIT
-# Written with help from Claude (Anthropic); see README.md, "How this code was made".
 """
-Checks the measuring code on made-up pits whose true size, depth, volume
-and orientation are known. Needs only NumPy (no QGIS).
+test_pmcore.py
 
-Run from the repository folder:   python tests/test_pmcore.py
-(or with pytest:                  python -m pytest tests)
+Checks the measuring code on made-up pits whose true size, depth, volume
+and direction are known. Needs only NumPy (no QGIS).
+
+Usage (from the repository folder):
+    python tests/test_pmcore.py
+    python -m pytest tests
+
+Ramon Kalski, 2026. MIT License (see LICENSE).
 """
+
 import math
 import os
 import sys
+
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pockmark_stats_finder"))
@@ -20,13 +24,16 @@ CELL = 1.0                    # grid cell size, meters
 X0, Y_TOP = 560000.0, 4156000.0
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Make a test seafloor: a 2 degree slope with one pit in the middle
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 
 def make_site(shape, radius, depth, stretch=1.0, azimuth=0.0, n=160):
-    """Seafloor with one pit. stretch > 1 makes an ellipse whose long axis
-    points toward `azimuth` (degrees from north). Returns grid, outline, center."""
+    """Makes a seafloor with one pit.
+
+    stretch > 1 makes an ellipse whose long axis points toward `azimuth`
+    (degrees from north). Returns grid, outline, center.
+    """
     rows, cols = np.mgrid[0:n, 0:n]
     x = X0 + (cols + 0.5) * CELL
     y = Y_TOP - (rows + 0.5) * CELL
@@ -55,19 +62,19 @@ def make_site(shape, radius, depth, stretch=1.0, azimuth=0.0, n=160):
 
 
 def measure(grid, outline):
-    """Measure one outline."""
+    """Measures one outline."""
     rows, _ = pmcore.measure_all(grid, [(1, [[outline]])])
     return rows[0]
 
 
 def close(a, b, share):
-    """True if a is within `share` (e.g. 0.1 = 10%) of b."""
+    """Returns True if a is within `share` (like 0.1 = 10%) of b."""
     return abs(a - b) <= share * abs(b)
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # The checks
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 
 def test_bowl_size_depth_volume():
     grid, outline, (xc, yc) = make_site("bowl", radius=12, depth=1.0)
@@ -116,9 +123,9 @@ def test_small_pit_inside_large_one():
     assert rows[1].get("max_depth_below_rim_m") is not None                # still measured
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Run all checks when the file is run directly
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
     tests = [f for name, f in sorted(globals().items()) if name.startswith("test_")]

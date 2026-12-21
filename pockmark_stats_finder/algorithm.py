@@ -1,7 +1,6 @@
-# SPDX-FileCopyrightText: 2026 Ramon Kalski
-# SPDX-License-Identifier: GPL-2.0-or-later
-# Written with help from Claude (Anthropic); see README.md, "How this code was made".
 """
+algorithm.py
+
 The Pockmark Stats Finder tool, as a QGIS Processing algorithm.
 
 QGIS builds the tool's box from the inputs listed in initAlgorithm():
@@ -13,8 +12,12 @@ is clicked, processAlgorithm() does the work in six steps:
   4. make the four output layers
   5. fill them with the outlines and points
   6. report flags and style the new layers
+
+Ramon Kalski, 2026. GPL-2.0-or-later (see LICENSE).
 """
+
 import numpy as np
+
 from qgis.PyQt.QtCore import QCoreApplication, QVariant
 from qgis.core import (
     QgsCoordinateTransform, QgsFeature, QgsFeatureSink, QgsField, QgsFields, QgsGeometry,
@@ -31,15 +34,15 @@ try:
 except ImportError:
     Qgis = None
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Names that differ between QGIS versions
-# Newer QGIS renamed some settings. For each one, use the new name if this
-# QGIS has it, otherwise the old one.
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 
+# newer QGIS renamed some settings; for each one, use the new name if this
+# QGIS has it, otherwise the old one
 
 def _name(new, old):
-    """Whichever of two names this QGIS has, e.g. ("Qgis", "WkbType", "Point")."""
+    """Returns whichever of two names this QGIS has, like ("Qgis", "WkbType", "Point")."""
     for path in (new, old):
         obj = globals().get(path[0])
         try:
@@ -63,7 +66,7 @@ DECIMAL = _name(("Qgis", "ProcessingNumberParameterType", "Double"), ("QgsProces
 
 
 def _field_types():
-    """Column types for whole numbers, decimals and text (newer QGIS names them differently)."""
+    """Returns column types for whole numbers, decimals and text (newer QGIS names them differently)."""
     try:
         from qgis.PyQt.QtCore import QMetaType
         types = {"int": QMetaType.Type.Int, "float": QMetaType.Type.Double, "text": QMetaType.Type.QString}
@@ -73,16 +76,18 @@ def _field_types():
         return {"int": QVariant.Int, "float": QVariant.Double, "text": QVariant.String}
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Layer styles
-# Colors suit color-blind viewers: orange outlines, black center crosses,
-# blue bottom dots, red-orange spill triangles.
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+
+# colors suit color-blind viewers: orange outlines, black center crosses,
+# blue bottom dots, red-orange spill triangles
 
 _KEEP = []          # QGIS needs the style settings kept until it uses them
 
 
 class _Style(QgsProcessingLayerPostProcessorInterface):
+    """Styles one new layer once QGIS loads it."""
 
     def __init__(self, kind):
         super().__init__()
@@ -108,10 +113,9 @@ class _Style(QgsProcessingLayerPostProcessorInterface):
             pass                                 # a plain style is fine too
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # The tool
-# ----------------------------------------------------------------------
-
+# ---------------------------------------------------------------------------
 
 class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
     GRID, ROUGH, VALUES = "GRID", "ROUGH", "VALUES"
@@ -309,7 +313,7 @@ class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
     # --- step 1 helpers ---
 
     def _open_grid(self, raster, values, feedback):
-        """Open the grid file. It is then read one small block at a time."""
+        """Opens the grid file. It is then read one small block at a time."""
         from osgeo import gdal
         ds = gdal.Open(raster.source())
         if ds is None:
@@ -329,7 +333,7 @@ class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
         ny, nx = ds.RasterYSize, ds.RasterXSize
 
         def clean(a):
-            """Mark empty cells as empty (NaN)."""
+            """Marks empty cells as empty (NaN)."""
             a = a.astype("float64")
             if nodata is not None:
                 a[np.isclose(a, nodata)] = np.nan
@@ -360,7 +364,7 @@ class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
         sign = -1.0 if values == 2 else 1.0          # the math works with heights
 
         def read(r0, r1, c0, c1):
-            """One block of the grid, as heights, with empty cells marked."""
+            """Reads one block of the grid, as heights, with empty cells marked."""
             return sign * clean(band.ReadAsArray(int(c0), int(r0), int(c1 - c0), int(r1 - r0)))
 
         grid = pmcore.Grid(read, ny, nx, gt[0], gt[3], cell)
@@ -369,8 +373,10 @@ class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
         return grid
 
     def _read_rough(self, source, crs, context, feedback):
-        """The rough polygons, each as one ring of x, y points (its largest part),
-        moved into the grid's map projection if needed."""
+        """Reads the rough polygons, each as one ring of x, y points (its largest part).
+
+        They are moved into the grid's map projection if needed.
+        """
         xform = None
         if source.sourceCrs() != crs:
             xform = QgsCoordinateTransform(source.sourceCrs(), crs, context.transformContext())
@@ -404,9 +410,12 @@ class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
 
     @staticmethod
     def _stats_fields(source, T):
-        """The columns of the results table: all the measurements, then the
-        rough polygon layer's own columns (a name already taken gets 'in_' in
-        front). Also gives which of the rough layer's columns to copy."""
+        """Makes the columns of the results table.
+
+        All the measurements come first, then the rough polygon layer's own
+        columns (a name already taken gets 'in_' in front). Also returns
+        which of the rough layer's columns to copy.
+        """
         fields = QgsFields()
         for name, typ in pmcore.COLUMNS + outline.COLUMNS:
             fields.append(QgsField(name, T[typ]))
@@ -426,13 +435,12 @@ class PockmarkStatsAlgorithm(QgsProcessingAlgorithm):
         return fields, keep
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Small helpers
-# ----------------------------------------------------------------------
-
+# ---------------------------------------------------------------------------
 
 def _plain(value, typ):
-    """A plain Python number or text for the attribute table (None if missing)."""
+    """Turns a value into a plain Python number or text for the attribute table (None if missing)."""
     if value is None or (isinstance(value, float) and not np.isfinite(value)):
         return None
     if typ == "int":
@@ -443,7 +451,7 @@ def _plain(value, typ):
 
 
 def _depth_at(grid, x, y):
-    """Water depth of the grid cell at map position (x, y)."""
+    """Returns the water depth of the grid cell at map position (x, y)."""
     r, c = grid.to_rc(x, y)
     r, c = int(round(float(r))), int(round(float(c)))
     z, _, _ = grid.window(r, r + 1, c, c + 1)

@@ -1,16 +1,25 @@
-# SPDX-FileCopyrightText: 2026 Ramon Kalski
-# SPDX-License-Identifier: MIT
-# Written with help from Claude (Anthropic); see README.md, "How this code was made".
 """
-The measuring part of Pockmark Stats Finder. It needs only NumPy, so it
-runs inside QGIS with nothing extra to install.
+pmcore.py
 
-For each outline it works out: the center, the deepest point near the
-center (after taking away the general tilt of the seafloor), how deep the
-pit is below its rim and how much it holds, its shape and direction, the
-slopes, the nearest other pit, and whether it sits inside another pit.
+Measures pockmark outlines on a depth grid. Part of Pockmark Stats Finder.
+Needs only NumPy, so it runs inside QGIS with nothing extra to install.
+
+For each outline it finds:
+    the center, and the deepest point near the center (after taking away
+        the tilt of the seafloor)
+    depth below the rim, and the volume the pit holds
+    shape and direction
+    slopes inside the pit and of the seafloor around it
+    the nearest other pit, and whether it sits inside another pit
+
+Main function:
+    rows, rings = measure_all(grid, outlines)
+
+Ramon Kalski, 2026. MIT License (see LICENSE).
 """
+
 import math
+
 import numpy as np
 
 SETTINGS = {
@@ -47,11 +56,11 @@ COLUMNS = [
 
 
 class Grid:
-    """
-    The depth grid, read one small block at a time.
-    read(r0, r1, c0, c1) gives heights (negative below sea level) for rows
+    """The depth grid, read one small block at a time.
+
+    read(r0, r1, c0, c1) returns heights (negative below sea level) for rows
     r0 to r1 and columns c0 to c1, with NaN where there is no data.
-    x0 is the left edge, y_top the top edge, cell the cell size in meters.
+    x0 is the left edge, y_top the top edge, cell the cell size [m].
     """
 
     def __init__(self, read, nrows, ncols, x0, y_top, cell):
@@ -59,15 +68,15 @@ class Grid:
         self.x0, self.y_top, self.cell = x0, y_top, cell
 
     def to_rc(self, x, y):
-        """Map position to row and column (whole numbers are cell centers)."""
+        """Turns a map position into row and column (whole numbers are cell centers)."""
         return (self.y_top - np.asarray(y)) / self.cell - 0.5, (np.asarray(x) - self.x0) / self.cell - 0.5
 
     def to_xy(self, r, c):
-        """Row and column to map position."""
+        """Turns row and column into a map position."""
         return self.x0 + (c + 0.5) * self.cell, self.y_top - (r + 0.5) * self.cell
 
     def window(self, r0, r1, c0, c1):
-        """A block of the grid (cut to fit) and its first row and column."""
+        """Returns a block of the grid (cut to fit) and its first row and column."""
         r0, c0 = max(int(r0), 0), max(int(c0), 0)
         r1, c1 = min(int(r1), self.nrows), min(int(c1), self.ncols)
         if r1 <= r0 or c1 <= c0:
@@ -75,27 +84,28 @@ class Grid:
         return np.asarray(self.read(r0, r1, c0, c1), dtype="float64"), r0, c0
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Helpers for outlines and grids
-# ----------------------------------------------------------------------
-
+# ---------------------------------------------------------------------------
 
 def close_ring(p):
-    """Make sure the outline ends exactly where it starts."""
+    """Makes sure the outline ends exactly where it starts."""
     p = np.asarray(p, float)
     return p if np.array_equal(p[0], p[-1]) else np.vstack([p, p[:1]])
 
 
 def signed_area(p):
-    """Area of the outline: positive if drawn counterclockwise, negative if clockwise."""
+    """Returns the outline's area: positive if drawn counterclockwise, negative if clockwise."""
     x, y = p[:, 0], p[:, 1]
     return 0.5 * float(np.sum(x[:-1] * y[1:] - x[1:] * y[:-1]))
 
 
 def inside_ring(px, py, ring):
-    """True for points inside the outline.
+    """Returns True for points inside the outline.
+
     A point is inside if a line from it to the right crosses the outline
-    an odd number of times."""
+    an odd number of times.
+    """
     px, py = np.asarray(px, float), np.asarray(py, float)
     out = np.zeros(px.shape, bool)
     x1, y1 = ring[:-1, 0], ring[:-1, 1]
@@ -109,7 +119,7 @@ def inside_ring(px, py, ring):
 
 
 def distance_to_ring(px, py, ring):
-    """Distance from each point to the nearest edge of the outline."""
+    """Returns the distance from each point to the nearest edge of the outline."""
     best = np.full(np.shape(px), np.inf)
     for (a, b), (c, d) in zip(ring[:-1], ring[1:]):
         dx, dy = c - a, d - b
@@ -120,7 +130,7 @@ def distance_to_ring(px, py, ring):
 
 
 def distance_to_cells(mask):
-    """Distance (in cells) from every cell to the nearest cell where mask is True."""
+    """Returns the distance (in cells) from every cell to the nearest cell where mask is True."""
     pr, pc = np.nonzero(mask)
     rr, cc = np.mgrid[0:mask.shape[0], 0:mask.shape[1]]
     rr, cc = rr.ravel(), cc.ravel()
@@ -132,9 +142,11 @@ def distance_to_cells(mask):
 
 
 def convex_hull(pts):
-    """Corners of the outline with its dents filled in (its "convex hull"),
-    going counterclockwise. Points are taken in order, and any point that
-    would make a dent is dropped."""
+    """Returns the corners of the outline with its dents filled in (its "convex hull").
+
+    Goes counterclockwise. Points are taken in order, and any point that
+    would make a dent is dropped.
+    """
     P = sorted(set(map(tuple, pts)))
     if len(P) < 3:
         return np.array(P)
@@ -154,7 +166,7 @@ def convex_hull(pts):
 
 
 def crosses_itself(p):
-    """True if any two edges of the outline cross, like a bow tie."""
+    """Returns True if any two edges of the outline cross, like a bow tie."""
     a, b = p[:-1], p[1:]
     n = len(a)
     if n < 4:
@@ -171,8 +183,10 @@ def crosses_itself(p):
 
 
 def bilinear(f, r, c):
-    """Values of grid f at points between cell centers, blended from the
-    four nearest cells."""
+    """Reads grid f at points between cell centers.
+
+    Each value is blended from the four nearest cells.
+    """
     r = np.clip(r, 0, f.shape[0] - 1)
     c = np.clip(c, 0, f.shape[1] - 1)
     r0, c0 = np.floor(r).astype(int), np.floor(c).astype(int)
@@ -183,9 +197,11 @@ def bilinear(f, r, c):
 
 
 def robust_plane(z, use):
-    """Fit a tilted flat surface to the seafloor cells in `use`, ignoring the
-    30% of cells that fit worst (bumps, other pits). Gives its height at the
-    first cell and its rise per column and per row."""
+    """Fits a tilted flat surface to the seafloor cells in `use`.
+
+    The 30% of cells that fit worst (bumps, other pits) are ignored.
+    Returns its height at the first cell and its rise per column and per row.
+    """
     r, c = np.nonzero(use & np.isfinite(z))
     if len(r) < 10:
         return None
@@ -199,13 +215,12 @@ def robust_plane(z, use):
     return coef
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Shape, from the outline alone
-# ----------------------------------------------------------------------
-
+# ---------------------------------------------------------------------------
 
 def shape_stats(p):
-    """Size, shape and direction, from the outline alone."""
+    """Measures size, shape and direction from the outline alone."""
     # area and center of the outline (moved near zero first, so the math stays precise)
     q = p - p[:-1].mean(0)
     x, y = q[:-1, 0], q[:-1, 1]
@@ -254,14 +269,15 @@ def shape_stats(p):
     }
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Depth, from the outline and the grid
-# ----------------------------------------------------------------------
-
+# ---------------------------------------------------------------------------
 
 def depth_stats(grid, p, sh, others, S):
-    """Depth, volume, slopes and bottom point for one outline.
-    others: nearby outlines, kept out of the seafloor strip."""
+    """Measures depth, volume, slopes and the bottom point of one outline.
+
+    others: nearby outlines, kept out of the seafloor strip.
+    """
     out, flags = {}, []
     cell = grid.cell
     r_eq = sh["equiv_diameter_m"] / 2 / cell                      # pit radius, in cells
@@ -378,19 +394,18 @@ def depth_stats(grid, p, sh, others, S):
     return out, flags
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # All outlines
-# ----------------------------------------------------------------------
-
+# ---------------------------------------------------------------------------
 
 def measure_all(grid, outlines, settings=None, progress=None, cancelled=None):
-    """
-    Measure every outline.
+    """Measures every outline.
+
     outlines: a list of (id, polygons). Each polygon is a list of rings, and
     each ring is a list of x, y points.
     progress(share_done) and cancelled() are optional: one reports progress,
     the other lets the person running it stop early.
-    Gives one set of results per outline, and the ring that was measured.
+    Returns one set of results per outline, and the ring that was measured.
     """
     S = dict(SETTINGS, **(settings or {}))
 
@@ -445,14 +460,14 @@ def measure_all(grid, outlines, settings=None, progress=None, cancelled=None):
 
 
 def _box(r):
-    """Box around an outline: smallest x, smallest y, largest x, largest y."""
+    """Returns the box around an outline: smallest x, smallest y, largest x, largest y."""
     if r is None:
         return [np.nan] * 4
     return [r[:, 0].min(), r[:, 1].min(), r[:, 0].max(), r[:, 1].max()]
 
 
 def _neighbors(rows, rings):
-    """Nearest other center, and the smallest larger outline holding each center."""
+    """Finds the nearest other center, and the smallest larger outline holding each center."""
     idx = [i for i, r in enumerate(rows) if r.get("center_x") is not None]
     if not idx:
         return

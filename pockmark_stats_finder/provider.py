@@ -1,10 +1,16 @@
-# SPDX-FileCopyrightText: 2026 Ramon Kalski
-# SPDX-License-Identifier: GPL-2.0-or-later
-# Written with help from Claude (Anthropic); see README.md, "How this code was made".
-"""Adds Pockmark Stats Finder to the QGIS Processing Toolbox."""
+"""
+provider.py
+
+Adds Pockmark Stats Finder to the QGIS Processing Toolbox.
+
+Ramon Kalski, 2026. GPL-2.0-or-later (see LICENSE).
+"""
+
 import os
+
 from qgis.PyQt.QtGui import QIcon
 from qgis.core import QgsProcessingProvider
+
 from .algorithm import PockmarkStatsAlgorithm
 
 

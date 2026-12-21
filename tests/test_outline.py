@@ -1,16 +1,20 @@
-# SPDX-FileCopyrightText: 2026 Ramon Kalski
-# SPDX-License-Identifier: MIT
-# Written with help from Claude (Anthropic); see README.md, "How this code was made".
 """
+test_outline.py
+
 Checks the outline finder on made-up pits whose true outline is known.
 Needs only NumPy (no QGIS).
 
-Run from the repository folder:   python tests/test_outline.py
-(or with pytest:                  python -m pytest tests)
+Usage (from the repository folder):
+    python tests/test_outline.py
+    python -m pytest tests
+
+Ramon Kalski, 2026. MIT License (see LICENSE).
 """
+
 import math
 import os
 import sys
+
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pockmark_stats_finder"))
@@ -22,13 +26,16 @@ X0, Y_TOP = 560000.0, 4156000.0
 N = 160
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Make a test seafloor: a sloping plane with bowl-shaped pits
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 
 def make_seafloor(pits, slope_deg=2.0, noise_m=0.0, seed=1):
-    """pits: list of (x offset, y offset, radius, depth) from the middle of
-    the grid. Gives the grid and the middle point."""
+    """Makes a sloping seafloor with bowl-shaped pits.
+
+    pits: list of (x offset, y offset, radius, depth) from the middle of
+    the grid. Returns the grid and the middle point.
+    """
     rows, cols = np.mgrid[0:N, 0:N]
     x = X0 + (cols + 0.5) * CELL
     y = Y_TOP - (rows + 0.5) * CELL
@@ -45,7 +52,7 @@ def make_seafloor(pits, slope_deg=2.0, noise_m=0.0, seed=1):
 
 
 def circle(xc, yc, r, n=24, stretch=1.0, turn_deg=0.0):
-    """A rough polygon: a circle (or an ellipse when stretch > 1)."""
+    """Makes a rough polygon: a circle (or an ellipse when stretch > 1)."""
     a = np.linspace(0, 2 * math.pi, n, endpoint=False)
     t = math.radians(turn_deg)
     u, v = r * stretch * np.cos(a), r * np.sin(a)
@@ -53,13 +60,14 @@ def circle(xc, yc, r, n=24, stretch=1.0, turn_deg=0.0):
 
 
 def area_and_center(p):
+    """Returns the area and center of an outline."""
     sh = pmcore.shape_stats(pmcore.close_ring(p))
     return sh["area_m2"], sh["center_x"], sh["center_y"]
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # The checks
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 
 def test_finds_the_true_outline():
     grid, (xc, yc) = make_seafloor([(0, 0, 12, 1.0)])
@@ -90,6 +98,7 @@ def test_same_outline_on_steep_slope():
 
 
 def _one_pit(slope_deg):
+    """Makes one pit on a slope, and a rough polygon around it."""
     grid, (xc, yc) = make_seafloor([(0, 0, 12, 1.0)], slope_deg=slope_deg)
     return grid, circle(xc, yc, 18)
 
@@ -144,9 +153,9 @@ def test_two_rough_polygons_on_one_pit_are_flagged():
     assert "same_pit" not in results[0]["flags"] and "same_pit" not in results[2]["flags"]
 
 
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Run all checks when the file is run directly
-# ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
     tests = [f for name, f in sorted(globals().items()) if name.startswith("test_")]
